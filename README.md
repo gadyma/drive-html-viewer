@@ -127,3 +127,7 @@ PRIVACY.md                                              privacy policy
 ## Privacy
 
 The extension collects no personal data. See [PRIVACY.md](PRIVACY.md).
+
+## License
+
+[MIT](LICENSE)

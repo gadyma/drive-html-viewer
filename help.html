@@ -1,0 +1,58 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Drive HTML Viewer – How to use</title>
+  <style>
+    body { font: 16px/1.6 Arial, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; color: #202124; }
+    h1 { font-size: 26px; margin-bottom: 4px; }
+    h2 { font-size: 18px; margin-top: 28px; border-bottom: 1px solid #e0e0e0; padding-bottom: 4px; }
+    .sub { color: #5f6368; margin-top: 0; }
+    code { background: #f1f3f4; padding: 1px 5px; border-radius: 4px; }
+    .btn { display: inline-block; background: #1a73e8; color: #fff; padding: 2px 12px; border-radius: 14px; font-size: 14px; }
+    .ico { display: inline-block; width: 18px; height: 18px; vertical-align: -3px; border-radius: 4px; }
+    .on { background: #f4511e; } .off { background: #9aa0a6; }
+    li { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <h1>Drive HTML Viewer</h1>
+  <p class="sub">See HTML files stored in Google Drive as real web pages, not as text, without downloading them.</p>
+
+  <h2>How to use</h2>
+  <ol>
+    <li>Open <b>Google Drive</b> and find your <code>.html</code> file.</li>
+    <li>Click the file once (or open its preview).</li>
+    <li>Click the <span class="btn">View as HTML</span> button at the bottom right, <b>or</b> the orange <span class="ico on"></span> toolbar icon, <b>or</b> right-click the file link and choose <b>View as HTML</b>.</li>
+    <li>The page opens in a new tab.</li>
+  </ol>
+  <p>The toolbar icon is <span class="ico on"></span> orange on Drive pages and <span class="ico off"></span> grey everywhere else. If you can't see it, pin it from the puzzle-piece menu in Chrome.</p>
+
+  <h2>First time only</h2>
+  <p>Google asks you to allow the viewer to read your Drive files. Approve it once. If you see <i>"Google hasn't verified this app"</i>, click <b>Advanced</b> and then <b>Go to the viewer</b>. This is expected for an internal tool.</p>
+
+  <h2>Tips</h2>
+  <ul>
+    <li><b>Keep related files together.</b> Images, CSS and scripts in the same folder as the HTML file (or in its subfolders) are loaded automatically.</li>
+    <li><b>Links between pages</b> (<code>&lt;a href="other.html"&gt;</code>) work when the other page is in the same folder.</li>
+    <li><b>Browse a folder:</b> open the viewer address without a file to get a paste box. Paste a Drive file or folder link to open it.</li>
+    <li>You can only see files you already have access to in Drive.</li>
+  </ul>
+
+  <h2>Settings</h2>
+  <p>Viewer address (Apps Script URL or deployment id). Leave empty to use the default.</p>
+  <p><input id="viewerUrl" style="width:80%;padding:6px" placeholder="https://script.google.com/macros/s/…/exec"> <button id="save">Save</button></p>
+  <p id="status" style="color:#5f6368"></p>
+
+  <h2>If something goes wrong</h2>
+  <ul>
+    <li><b>"Select an HTML file first"</b>: click the file once in the Drive list, then try again.</li>
+    <li><b>Icon is grey</b>: you're not on a drive.google.com page.</li>
+    <li><b>Page is blank, or loads for a long time</b>: the folder may have many or very large images. Assets over 3 MB are skipped, and loading stops after about 15 seconds, so the page opens without the missing images. Add <code>&amp;raw=1</code> to the viewer address to see the file with nothing inlined and check whether the HTML itself is the problem.</li>
+    <li><b>Wrong account or "no access"</b>: you may be signed in to several Google accounts. Use the one that has access to the file.</li>
+    <li><b>Authorization screen keeps appearing</b>: use the same Chrome profile, and don't block third-party cookies for <code>script.google.com</code>.</li>
+    <li>Still stuck? Contact your IT or the person who set this up, and tell them the file link.</li>
+  </ul>
+  <script src="options.js"></script>
+</body>
+</html>

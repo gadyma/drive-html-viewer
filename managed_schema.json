@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "viewerUrl": {
+      "title": "Apps Script viewer URL",
+      "description": "The /exec URL (or just the deployment id, AKfy...) of your organization's Drive HTML Viewer web app. Must be on script.google.com.",
+      "type": "string"
+    }
+  }
+}

@@ -49,7 +49,7 @@ The extension finds the viewer address in this order:
 
 1. **Organization policy** (Chrome managed policy, see below)
 2. **Your own setting:** right-click the extension icon → **Options** → paste the `/exec` URL or deployment ID → **Save**
-3. **Default** in [`config.js`](config.js) (`VIEWER_URL`), empty in this repo
+3. **Default** in [`config.js`](config.js) (`VIEWER_URL`), always empty in the published package
 
 Only `https://script.google.com/…` addresses are accepted.
 
@@ -102,7 +102,7 @@ If you later redeploy under a new deployment ID, update this policy value. No ne
 - Pages run in a sandboxed iframe, so `localStorage`, cookies and some browser APIs behave differently.
 - **Only view HTML you trust.** The page's own scripts run in your browser (inside Apps Script's sandboxed iframe).
 - **Page takes minutes or hangs:** make sure you published a **New version** (see above). In Apps Script → **Executions**, the Deployment column should show the newest version number.
-- **"Select an HTML file first":** click the file once in the Drive list, then try again.
+- **No "View as HTML" button:** it only appears when an `.html` file is selected or open. Click the file once in the Drive list (the toolbar icon works too).
 - **Wrong account / no access:** you may be signed in to several Google accounts. Use the one that has access to the file.
 - Apps Script → **Executions** logs one line per request (sizes, assets handled, time).
 

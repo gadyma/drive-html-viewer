@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Drive HTML Viewer",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Open HTML files stored in Google Drive as rendered web pages (via your org's Apps Script viewer).",
   "permissions": ["contextMenus", "storage"],
   "storage": { "managed_schema": "managed_schema.json" },
@@ -19,5 +19,8 @@
       "js": ["content.js"]
     }
   ],
-  "sandbox": { "pages": ["sandbox.html"] }
+  "sandbox": { "pages": ["sandbox.html"] },
+  "content_security_policy": {
+    "sandbox": "sandbox allow-scripts allow-forms allow-popups allow-modals; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https: data:; img-src 'self' data: blob: https:; font-src 'self' data: https:;"
+  }
 }

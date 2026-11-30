@@ -14,10 +14,38 @@ function rowName(row) {
   return raw.split("\n")[0].trim();
 }
 
+// Preview opened from search results / a folder: the page URL does not change and the preview is a
+// same-origin iframe (drive.google.com/viewer/main) with no file id in its markup. Its own request log
+// does carry the id (.../file/d/<ID>/docos/..., .../drivesharing/clientmodel?id=<ID>), and its header
+// has the file name. Both are read-only lookups in the page we already run on.
+const VIEWER_ID_RE = /\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{25,})\/docos\/|\/drivesharing\/clientmodel\?(?:[^#]*&)?id=([A-Za-z0-9_-]{25,})/;
+
+function findFromViewerFrame() {
+  try {
+    const frame = [...document.querySelectorAll("iframe")].find(
+      (f) => /\/viewer\/main/.test(f.src) && f.getBoundingClientRect().width > 200
+    );
+    if (!frame) return null;
+    let id = null;
+    for (const e of frame.contentWindow.performance.getEntriesByType("resource")) {
+      const m = VIEWER_ID_RE.exec(e.name);
+      if (m) id = m[1] || m[2]; // keep the most recent
+    }
+    if (!id) return null;
+    const heading = frame.contentDocument.querySelector('[role="heading"][aria-level], span[aria-level]');
+    return { id, name: ((heading && heading.textContent) || "").trim() };
+  } catch (_) {
+    return null; // frame not ready or not accessible
+  }
+}
+
 // Returns { id, name } for the file the user is looking at, or null.
 function findFile() {
   const m = /\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]+)/.exec(location.pathname);
   if (m) return { id: m[1], name: document.title.replace(/\s*-\s*Google Drive\s*$/i, "").trim() };
+
+  const viewer = findFromViewerFrame();
+  if (viewer) return viewer;
 
   const row = document.querySelector('[data-id][aria-selected="true"]');
   if (row && row.getAttribute("data-id")) return { id: row.getAttribute("data-id"), name: rowName(row) };
@@ -85,4 +113,6 @@ new MutationObserver(scheduleSync).observe(document.documentElement, {
   attributes: true,
   attributeFilter: ["aria-selected"],
 });
+// The preview's requests finish after the DOM stops changing, so also re-check once a second.
+setInterval(syncButton, 1000);
 syncButton();

@@ -27,6 +27,7 @@
     <li>The page opens in a new tab.</li>
   </ol>
   <p>The toolbar icon is <span class="ico on"></span> orange on Drive pages and <span class="ico off"></span> grey everywhere else. If you can't see it, pin it from the puzzle-piece menu in Chrome.</p>
+  <p><b>Just installed or updated?</b> Refresh any Google Drive tabs that were already open. Chrome only adds the button to pages loaded after the extension was installed or updated.</p>
 
   <h2>First time only</h2>
   <p>Google asks you to allow the viewer to read your Drive files. Approve it once. If you see <i>"Google hasn't verified this app"</i>, click <b>Advanced</b> and then <b>Go to the viewer</b>. This is expected for an internal tool.</p>
@@ -47,6 +48,7 @@
   <h2>If something goes wrong</h2>
   <ul>
     <li><b>No "View as HTML" button</b>: it only appears when an <code>.html</code> file is selected or open. Click the file once in the Drive list. The toolbar icon works too.</li>
+    <li><b>No button, or it behaves like an older version</b>: refresh the Google Drive tab (Cmd/Ctrl+R). Tabs opened before an install or update keep the old script.</li>
     <li><b>Icon is grey</b>: you're not on a drive.google.com page.</li>
     <li><b>Page is blank, or loads for a long time</b>: the folder may have many or very large images. Assets over 3 MB are skipped, and loading stops after about 15 seconds, so the page opens without the missing images. Add <code>&amp;raw=1</code> to the viewer address to see the file with nothing inlined and check whether the HTML itself is the problem.</li>
     <li><b>Wrong account or "no access"</b>: you may be signed in to several Google accounts. Use the one that has access to the file.</li>

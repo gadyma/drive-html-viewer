@@ -42,6 +42,7 @@ Quick test: open `<your /exec URL>` in a browser. You should see a "Paste a Driv
 1. Download this repo (**Code → Download ZIP**) or `git clone` it.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the repo folder (the one containing `manifest.json`).
 3. Pin the extension from the puzzle-piece menu.
+4. **Refresh any Google Drive tabs that were already open.** Chrome only adds the extension's button to pages loaded after it was installed or updated, so an old tab keeps the previous version (or none) until you reload it.
 
 ### 3. Point the extension at your viewer
 

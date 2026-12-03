@@ -104,6 +104,17 @@ The policy only applies to the Chrome Web Store copy of the extension. An unpack
 
 If you later redeploy under a new deployment ID, update this policy value. No new extension release is needed.
 
+## Updating the viewer script
+
+The extension and the viewer script are released separately. **The Chrome extension only needs a new Web Store release when the extension itself changes.** Changes to `apps-script/Code.gs` never do.
+
+To pick up a new script version:
+1. Copy the latest [`apps-script/Code.gs`](apps-script/Code.gs) (and [`appsscript.json`](apps-script/appsscript.json) if it changed) from this repository into your Apps Script project.
+2. **Deploy → Manage deployments → pencil → Version: New version → Deploy**. Editing the existing deployment keeps the same `/exec` URL, so the extension and any admin policy keep working.
+3. If the release notes mention a new permission, each user accepts a one-time prompt the next time they open the viewer.
+
+The latest script is always on the `main` branch of this repository.
+
 ## How it works
 
 - The viewer reads the HTML with `DriveApp`, embeds fonts, CSS, JS and small assets, and rewrites links to sibling pages.

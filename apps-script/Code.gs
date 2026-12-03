@@ -479,40 +479,77 @@ function fileFromToken_(token) {
   return id;
 }
 
+var REPLY_FIELDS_ = 'id,content,createdTime,deleted,action,author(displayName,me)';
+var COMMENT_FIELDS_ = 'id,content,createdTime,resolved,author(displayName,me),replies(' + REPLY_FIELDS_ + ')';
+
+function mapReply_(x) {
+  return { id: x.id, text: x.content, author: x.author && x.author.displayName, mine: !!(x.author && x.author.me), time: x.createdTime };
+}
+
+function mapComment_(c) {
+  var m = MARK_RE.exec(c.content || '');
+  var quote = '';
+  if (m) { try { quote = JSON.parse(m[1]).q || ''; } catch (e) {} }
+  return {
+    id: c.id, text: (c.content || '').replace(MARK_RE, ''), quote: quote, resolved: !!c.resolved,
+    author: c.author && c.author.displayName, mine: !!(c.author && c.author.me), time: c.createdTime,
+    // a resolve/reopen is stored by Drive as an empty reply: hide those and deleted replies
+    replies: (c.replies || []).filter(function (x) { return !x.deleted && x.content; }).map(mapReply_)
+  };
+}
+
 // Called from the browser via google.script.run.
 function dhvListComments(token) {
   var id = fileFromToken_(token);
   var out = [], page = null;
   do {
     var r = Drive.Comments.list(id, {
-      fields: 'nextPageToken,comments(id,content,createdTime,resolved,author(displayName,me),replies(id,content,createdTime,author(displayName,me)))',
+      fields: 'nextPageToken,comments(' + COMMENT_FIELDS_ + ')',
       includeDeleted: false, pageSize: 100, pageToken: page || undefined
     });
     out = out.concat(r.comments || []);
     page = r.nextPageToken;
   } while (page);
-  return out.map(function (c) {
-    var m = MARK_RE.exec(c.content || '');
-    var quote = '';
-    if (m) { try { quote = JSON.parse(m[1]).q || ''; } catch (e) {} }
-    return {
-      id: c.id, text: (c.content || '').replace(MARK_RE, ''), quote: quote, resolved: !!c.resolved,
-      author: c.author && c.author.displayName, mine: !!(c.author && c.author.me), time: c.createdTime,
-      replies: (c.replies || []).map(function (x) {
-        return { id: x.id, text: x.content, author: x.author && x.author.displayName, mine: !!(x.author && x.author.me), time: x.createdTime };
-      })
-    };
-  });
+  return out.map(mapComment_);
 }
 
+// The write calls below return only what changed; the browser updates its list itself.
 function dhvAddComment(token, text, quote) {
   var id = fileFromToken_(token);
   text = String(text || '').trim();
   if (!text) throw new Error('empty comment');
   var body = text;
   if (quote) body += '\n\n[dhv:' + JSON.stringify({ q: String(quote).substring(0, 500) }) + ']';
-  Drive.Comments.create({ content: body }, id, { fields: 'id' });
-  return dhvListComments(token);
+  return mapComment_(Drive.Comments.create({ content: body }, id, { fields: COMMENT_FIELDS_ }));
+}
+
+function checkId_(v) {
+  v = String(v || '');
+  if (!v || v.length > 300 || /[\s\/\\?#]/.test(v)) throw new Error('bad id: ' + v.substring(0, 40));
+  return v;
+}
+
+function dhvReply(token, commentId, text) {
+  var id = fileFromToken_(token);
+  text = String(text || '').trim();
+  if (!text) throw new Error('empty reply');
+  return mapReply_(Drive.Replies.create({ content: text }, id, checkId_(commentId), { fields: REPLY_FIELDS_ }));
+}
+
+// Drive only lets you delete your own comments and replies (and the file owner delete any).
+function dhvDeleteComment(token, commentId) {
+  Drive.Comments.remove(fileFromToken_(token), checkId_(commentId));
+  return true;
+}
+
+function dhvDeleteReply(token, commentId, replyId) {
+  Drive.Replies.remove(fileFromToken_(token), checkId_(commentId), checkId_(replyId));
+  return true;
+}
+
+function dhvResolve(token, commentId, resolved) {
+  Drive.Replies.create({ action: resolved ? 'resolve' : 'reopen' }, fileFromToken_(token), checkId_(commentId), { fields: 'id' });
+  return true;
 }
 
 // Runs in the browser. Floating button + side panel; select text on the page, then "Comment on selection".
@@ -523,7 +560,7 @@ function dhvCommentsClient_() {
     '#dhv-c-pan{position:fixed;top:0;right:0;bottom:0;width:320px;max-width:90vw;z-index:2147483647;background:#fff;color:#202124;border-left:1px solid #ccc;box-shadow:-2px 0 8px rgba(0,0,0,.2);font:14px/1.4 Arial,sans-serif;display:none;flex-direction:column;direction:ltr;text-align:left}' +
     '#dhv-c-pan *{box-sizing:border-box}#dhv-c-pan .h{padding:10px 12px;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;font-weight:bold}' +
     '#dhv-c-list{flex:1;overflow:auto;padding:8px 12px}.dhv-c{border-bottom:1px solid #eee;padding:8px 0}.dhv-c .q{border-left:3px solid #fbbc04;padding-left:6px;color:#555;cursor:pointer;margin-bottom:4px}' +
-    '.dhv-c .m{color:#777;font-size:12px}.dhv-c.r{opacity:.5}#dhv-c-form{padding:10px 12px;border-top:1px solid #ddd}' +
+    '.dhv-c .m{color:#777;font-size:12px}.dhv-c.r{opacity:.5}.dhv-c .acts a{color:#1a73e8;cursor:pointer}#dhv-c-form{padding:10px 12px;border-top:1px solid #ddd}' +
     '#dhv-c-form textarea{width:100%;height:70px}#dhv-c-form button{margin-top:6px;padding:6px 12px}#dhv-c-sel{color:#555;margin-bottom:6px;font-size:12px}';
   document.head.appendChild(css);
   var btn = document.createElement('button'); btn.id = 'dhv-c-btn'; btn.textContent = 'Comments';
@@ -533,14 +570,29 @@ function dhvCommentsClient_() {
   document.body.appendChild(btn); document.body.appendChild(pan);
   var $ = function (i) { return document.getElementById(i); };
   function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+  var openReply = null;
   function render() {
     var l = $('dhv-c-list');
     if (!list.length) { l.textContent = 'No comments yet.'; return; }
     l.innerHTML = list.map(function (c, i) {
+      var acts = '<a data-a="reply" data-i="' + i + '">Reply</a> · <a data-a="resolve" data-i="' + i + '">' + (c.resolved ? 'Reopen' : 'Resolve') + '</a>' +
+        (c.mine ? ' · <a data-a="del" data-i="' + i + '">Delete</a>' : '');
       return '<div class="dhv-c' + (c.resolved ? ' r' : '') + '">' + (c.quote ? '<div class="q" data-i="' + i + '">' + esc(c.quote) + '</div>' : '') +
-        '<div>' + esc(c.text) + '</div><div class="m">' + esc(c.author) + ' \u00b7 ' + esc((c.time || '').substring(0, 10)) + (c.resolved ? ' \u00b7 resolved' : '') + '</div>' +
-        c.replies.map(function (r) { return '<div style="margin:4px 0 0 12px"><div>' + esc(r.text) + '</div><div class="m">' + esc(r.author) + '</div></div>'; }).join('') + '</div>';
+        '<div>' + esc(c.text) + '</div><div class="m">' + esc(c.author) + ' · ' + esc((c.time || '').substring(0, 10)) + (c.resolved ? ' · resolved' : '') + '</div>' +
+        c.replies.map(function (r, k) {
+          return '<div style="margin:4px 0 0 12px"><div>' + esc(r.text) + '</div><div class="m">' + esc(r.author) + (r.mine ? ' · <a data-a="delr" data-i="' + i + '" data-k="' + k + '">Delete</a>' : '') + '</div></div>';
+        }).join('') +
+        '<div class="m acts">' + acts + '</div>' +
+        (openReply === i ? '<div style="margin-top:6px"><textarea class="dhv-rt" style="width:100%;height:50px"></textarea><button class="dhv-rg" data-i="' + i + '">Reply</button> <button class="dhv-rc">Cancel</button> <span class="dhv-re" style="color:#b3261e"></span></div>' : '') +
+        '</div>';
     }).join('');
+  }
+  // Optimistic update: the panel changes at once; the server call runs behind it. On failure
+  // the message is shown and the list is reloaded from Drive so the panel is never left wrong.
+  function act(fn, args, done) {
+    var h = google.script.run.withSuccessHandler(function (r) { if (done) done(r); })
+      .withFailureHandler(function (e) { alert((e && e.message) || 'Failed'); load(); });
+    h[fn].apply(h, [token].concat(args));
   }
   function load() {
     google.script.run.withSuccessHandler(function (r) { list = r; render(); })
@@ -554,14 +606,47 @@ function dhvCommentsClient_() {
     if (t && pan.style.display === 'flex' && !pan.contains(window.getSelection().anchorNode)) setSel(t);
   });
   $('dhv-c-list').onclick = function (e) {
-    var q = e.target.closest && e.target.closest('.q');
-    if (q && window.find) { window.getSelection().removeAllRanges(); window.find(list[q.getAttribute('data-i')].quote, false, false, true); }
+    var t = e.target, q = t.closest && t.closest('.q');
+    if (q && window.find) { window.getSelection().removeAllRanges(); window.find(list[q.getAttribute('data-i')].quote, false, false, true); return; }
+    var a = t.getAttribute && t.getAttribute('data-a'), i = +t.getAttribute('data-i'), c = list[i];
+    if (a === 'reply') { openReply = i; render(); var ta = document.querySelector('.dhv-rt'); if (ta) ta.focus(); }
+    else if (a === 'resolve') run('dhvResolve', [c.id, !c.resolved]);
+    else if (a === 'del') { if (confirm('Delete this comment and its replies?')) run('dhvDeleteComment', [c.id]); }
+    else if (a === 'delr') { if (confirm('Delete this reply?')) run('dhvDeleteReply', [c.id, c.replies[+t.getAttribute('data-k')].id]); }
+    else if (t.className === 'dhv-rc') { openReply = null; render(); }
+    else if (t.className === 'dhv-rg') {
+      var txt = document.querySelector('.dhv-rt').value.trim(); if (!txt) return;
+      t.disabled = true; openReply = null;
+      run('dhvReply', [c.id, txt], function (m) { t.disabled = false; var er = document.querySelector('.dhv-re'); if (er) er.textContent = m; });
+    }
   };
   $('dhv-c-go').onclick = function () {
     var t = $('dhv-c-txt').value.trim(); if (!t) return;
-    $('dhv-c-err').textContent = ''; $('dhv-c-go').disabled = true;
-    google.script.run.withSuccessHandler(function (r) { list = r; $('dhv-c-txt').value = ''; setSel(''); $('dhv-c-go').disabled = false; render(); })
-      .withFailureHandler(function (e) { $('dhv-c-go').disabled = false; $('dhv-c-err').textContent = (e && e.message) || 'Failed'; }).dhvAddComment(token, t, quote);
+    var tmp = { id: null, text: t, quote: quote, resolved: false, author: 'You', mine: true, time: new Date().toISOString(), replies: [] };
+    list.push(tmp); $('dhv-c-txt').value = ''; setSel(''); render();
+    var box = $('dhv-c-list'); box.scrollTop = box.scrollHeight;
+    google.script.run.withSuccessHandler(function (r) { for (var k in r) tmp[k] = r[k]; render(); })
+      .withFailureHandler(function (e) { alert((e && e.message) || 'Failed'); load(); }).dhvAddComment(token, t, tmp.quote);
+  };
+  $('dhv-c-list').onclick = function (e) {
+    var t = e.target, q = t.closest && t.closest('.q');
+    if (q && window.find) { window.getSelection().removeAllRanges(); window.find(list[q.getAttribute('data-i')].quote, false, false, true); return; }
+    var a = t.getAttribute && t.getAttribute('data-a'), i = +t.getAttribute('data-i'), c = list[i];
+    if (a && !c.id && a !== 'reply') return; // still being saved
+    if (a === 'reply') { if (!c.id) return; openReply = i; render(); var ta = document.querySelector('.dhv-rt'); if (ta) ta.focus(); }
+    else if (a === 'resolve') { c.resolved = !c.resolved; render(); act('dhvResolve', [c.id, c.resolved]); }
+    else if (a === 'del') { if (confirm('Delete this comment and its replies?')) { list.splice(i, 1); render(); act('dhvDeleteComment', [c.id]); } }
+    else if (a === 'delr') {
+      var k = +t.getAttribute('data-k'), r = c.replies[k];
+      if (r.id && confirm('Delete this reply?')) { c.replies.splice(k, 1); render(); act('dhvDeleteReply', [c.id, r.id]); }
+    }
+    else if (t.className === 'dhv-rc') { openReply = null; render(); }
+    else if (t.className === 'dhv-rg') {
+      var txt = document.querySelector('.dhv-rt').value.trim(); if (!txt) return;
+      var rep = { id: null, text: txt, author: 'You', mine: true, time: new Date().toISOString() };
+      c.replies.push(rep); openReply = null; render();
+      act('dhvReply', [c.id, txt], function (r) { for (var k2 in r) rep[k2] = r[k2]; render(); });
+    }
   };
   setSel('');
 }

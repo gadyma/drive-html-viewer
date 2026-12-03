@@ -81,6 +81,7 @@ Every rendered page has a **Comments** button at the bottom left. It opens a sid
 
 - Comments are stored as **native Google Drive comments on the file itself**, so they also show in Drive's own comment panel, with Drive's notifications and permissions. Nothing is stored anywhere else.
 - To attach a comment to a passage, select the text on the page first. The passage is appended to the comment as a marker like `[dhv:{"q":"…"}]` (the viewer hides it; Drive's own panel shows it). Click a quoted passage in the panel to jump to it.
+- Each comment has **Reply**, **Resolve / Reopen** and (for your own comments and replies) **Delete**. Drive only lets you delete your own comments, and the file owner can delete any.
 - Who can do what follows the file's Drive sharing: viewers can read comments, people with **Commenter** access or higher can add them. Someone with view-only access gets an error when they try to post.
 - Comments need the `drive` scope and the Advanced Drive service (both in [`apps-script/appsscript.json`](apps-script/appsscript.json)). After updating an existing deployment, publish a **New version** and let each user accept the new permission prompt once.
 - Add `&comments=0` to the viewer URL to hide the panel.

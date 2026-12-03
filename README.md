@@ -27,7 +27,7 @@ Without a viewer web app the extension still works in a basic fallback mode (the
 4. Click **Deploy → New deployment**, choose the gear icon and **Web app**, then set:
    - **Execute as:** *User accessing the web app* (each viewer sees only files they already have access to)
    - **Who has access:** matches step 3
-5. Click **Deploy** and authorize it. On a personal account Google shows "hasn't verified this app": click **Advanced → Go to …** to continue.
+5. Click **Deploy** and authorize it. The manifest requests the full Drive scope and the Advanced Drive service (v3), which are needed for [comments](#comments). On a personal account Google shows "hasn't verified this app": click **Advanced → Go to …** to continue.
 6. Copy the **Web app URL** (it ends with `/exec`), or just the deployment ID (`AKfy…`).
 
 > **After any change to `Code.gs`** you must publish it: **Deploy → Manage deployments → pencil icon → Version: New version → Deploy**. Saving in the editor does not update the live `/exec` URL. (**Deploy → Test deployments** gives a `/dev` URL that always runs the latest saved code.)
@@ -71,8 +71,19 @@ You can also open the viewer directly:
 | `<exec URL>?id=<FILE_ID>` | Render a file |
 | `<exec URL>?folder=<FOLDER_ID>` | List the HTML files and subfolders in a folder |
 | `<exec URL>?folder=<ID>&path=a/b.html` | Render by relative path (used for page links) |
+| `…&comments=0` | Hide the comments panel |
 | `…&raw=1` | Render without inlining anything (diagnostics) |
 | `<exec URL>` | Paste-a-link page |
+
+## Comments
+
+Every rendered page has a **Comments** button at the bottom left. It opens a side panel with the file's Drive comments and replies, and lets you add one.
+
+- Comments are stored as **native Google Drive comments on the file itself**, so they also show in Drive's own comment panel, with Drive's notifications and permissions. Nothing is stored anywhere else.
+- To attach a comment to a passage, select the text on the page first. The passage is appended to the comment as a marker like `[dhv:{"q":"…"}]` (the viewer hides it; Drive's own panel shows it). Click a quoted passage in the panel to jump to it.
+- Who can do what follows the file's Drive sharing: viewers can read comments, people with **Commenter** access or higher can add them. Someone with view-only access gets an error when they try to post.
+- Comments need the `drive` scope and the Advanced Drive service (both in [`apps-script/appsscript.json`](apps-script/appsscript.json)). After updating an existing deployment, publish a **New version** and let each user accept the new permission prompt once.
+- Add `&comments=0` to the viewer URL to hide the panel.
 
 A ready-made sample site is in [`store-assets/demo/`](store-assets/demo/): upload that folder to Drive and open its `index.html` to try the viewer.
 
@@ -86,6 +97,9 @@ A ready-made sample site is in [`store-assets/demo/`](store-assets/demo/): uploa
    ```json
    { "viewerUrl": { "Value": "https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec" } }
    ```
+   (On a Google Workspace domain the deployment URL may look like `https://script.google.com/a/macros/<your-domain>/s/<DEPLOYMENT_ID>/exec`. Use whatever **Manage deployments** shows.)
+
+The policy only applies to the Chrome Web Store copy of the extension. An unpacked copy loaded from this folder is configured in **Options** instead.
 
 If you later redeploy under a new deployment ID, update this policy value. No new extension release is needed.
 
@@ -95,6 +109,7 @@ If you later redeploy under a new deployment ID, update this policy value. No ne
 - Photos (jpg, png, gif, webp, bmp, avif) are **not** embedded. They are replaced with signed tokens and loaded lazily through `google.script.run` (up to 8 MB each), including images that page JavaScript sets from `data-*` attributes, JSON gallery data or `innerHTML`.
 - Tokens are HMAC-signed with a secret kept in the script's properties, so a viewed page can only request images the server handed out for that page.
 - The page runs inside Apps Script's sandboxed iframe.
+- Comments call the Drive v3 comments API as the viewing user. The browser only holds a signed file token, so a page can only comment on the file it was served for.
 
 ## Limits and troubleshooting
 
@@ -104,6 +119,8 @@ If you later redeploy under a new deployment ID, update this policy value. No ne
 - **Only view HTML you trust.** The page's own scripts run in your browser (inside Apps Script's sandboxed iframe).
 - **Page takes minutes or hangs:** make sure you published a **New version** (see above). In Apps Script → **Executions**, the Deployment column should show the newest version number.
 - **No "View as HTML" button:** it only appears when an `.html` file is selected or open. Click the file once in the Drive list (the toolbar icon works too).
+- **Opens `chrome-extension://…/viewer.html` instead of the viewer, or no Comments button:** the extension has no viewer address in this Chrome profile, so it used the basic fallback, which has no comments. Set it in **Options** or by policy, and check `chrome://policy` to see whether a policy arrived.
+- **"Authorization needed" page, or "You do not have permission to call drive.comments.create":** the web app has not been authorized for the Drive scope yet. Open the viewer URL and accept the permission prompt, and make sure you published a **New version**.
 - **Wrong account / no access:** you may be signed in to several Google accounts. Use the one that has access to the file.
 - Apps Script → **Executions** logs one line per request (sizes, assets handled, time).
 

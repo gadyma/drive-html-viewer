@@ -5,6 +5,7 @@
  *   ?folder=<FOLDER_ID>            list HTML files / subfolders in a folder
  *   ?folder=<FOLDER_ID>&path=a.html  render a file by path relative to a folder (used for page-to-page links)
  *   (no params)                    paste-a-link page
+ *   &comments=0                    hide the Drive-comments panel (shown by default on rendered files)
  *
  * Deploy: Execute as "User accessing the web app", access "Anyone within <your org>".
  */
@@ -20,6 +21,7 @@ var START = Date.now();
 var BUDGET_MS = 15000; // stop inlining assets after this long; show the page with what we have
 var STATS = { assets: 0, skipped: 0 };
 var RAW = false;
+var COMMENTS = false;
 
 function overBudget_() {
   return Date.now() - START > BUDGET_MS;
@@ -32,6 +34,7 @@ function doGet(e) {
   STATS = { assets: 0, skipped: 0 };
   RAW = p.raw === '1'; // ?raw=1 -> show the file without inlining anything (diagnostic)
   try {
+    COMMENTS = p.comments !== '0'; // comments panel is on by default; ?comments=0 hides it
     if (p.id) return renderById_(p.id);
     if (p.folder && p.path) return renderByPath_(p.folder, p.path);
     return indexPage_(p.folder);
@@ -59,6 +62,7 @@ function output_(file, folder) {
   var html = file.getBlob().getDataAsString('UTF-8');
   var t0 = Date.now();
   if (folder && !RAW) html = process_(html, folder);
+  if (COMMENTS) html = addCommentsUi_(html, file.getId());
   Logger.log('viewer: %s bytes in, %s bytes out, %s inlined, %s lazy imgs, %s lazy refs, %s skipped, %sms%s',
     file.getSize(), html.length, STATS.assets, STATS.lazy || 0, STATS.dynamic || 0, STATS.skipped, Date.now() - t0, overBudget_() ? ' (BUDGET EXCEEDED)' : '');
   return HtmlService.createHtmlOutput(html)
@@ -452,4 +456,112 @@ function indexPage_(folderId) {
     items.push('<li>📄 <a target="_top" href="' + esc_(base + '?id=' + f.getId()) + '">' + esc_(f.getName()) + '</a></li>');
   });
   return page_(folder.getName(), items.length ? '<ul>' + items.join('') + '</ul>' : '<p>No HTML files or folders here.</p>');
+}
+
+
+// ---------- comments (experimental: stored as native Drive comments on the file) ----------
+// Needs the Advanced Drive service (v3) and the "drive" scope (see appsscript.json).
+// A comment's text is stored as written; the selected passage is appended as a marker "[dhv:<json>]"
+// so the viewer can find it again. Drive shows the marker in its own comment panel.
+
+var MARK_RE = /\n*\[dhv:(\{[\s\S]*\})\]\s*$/;
+
+function addCommentsUi_(html, fileId) {
+  var tag = '<script>window.DHV_TOKEN=' + JSON.stringify(signId_(fileId)).replace(/</g, '\\u003c') + ';(' +
+    dhvCommentsClient_.toString() + ')();</script>';
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, function () { return tag + '</body>'; }) : html + tag;
+}
+
+function fileFromToken_(token) {
+  var i = String(token).lastIndexOf('.');
+  var id = String(token).substring(0, i);
+  if (!id || signId_(id) !== token) throw new Error('bad token');
+  return id;
+}
+
+// Called from the browser via google.script.run.
+function dhvListComments(token) {
+  var id = fileFromToken_(token);
+  var out = [], page = null;
+  do {
+    var r = Drive.Comments.list(id, {
+      fields: 'nextPageToken,comments(id,content,createdTime,resolved,author(displayName,me),replies(id,content,createdTime,author(displayName,me)))',
+      includeDeleted: false, pageSize: 100, pageToken: page || undefined
+    });
+    out = out.concat(r.comments || []);
+    page = r.nextPageToken;
+  } while (page);
+  return out.map(function (c) {
+    var m = MARK_RE.exec(c.content || '');
+    var quote = '';
+    if (m) { try { quote = JSON.parse(m[1]).q || ''; } catch (e) {} }
+    return {
+      id: c.id, text: (c.content || '').replace(MARK_RE, ''), quote: quote, resolved: !!c.resolved,
+      author: c.author && c.author.displayName, mine: !!(c.author && c.author.me), time: c.createdTime,
+      replies: (c.replies || []).map(function (x) {
+        return { id: x.id, text: x.content, author: x.author && x.author.displayName, mine: !!(x.author && x.author.me), time: x.createdTime };
+      })
+    };
+  });
+}
+
+function dhvAddComment(token, text, quote) {
+  var id = fileFromToken_(token);
+  text = String(text || '').trim();
+  if (!text) throw new Error('empty comment');
+  var body = text;
+  if (quote) body += '\n\n[dhv:' + JSON.stringify({ q: String(quote).substring(0, 500) }) + ']';
+  Drive.Comments.create({ content: body }, id, { fields: 'id' });
+  return dhvListComments(token);
+}
+
+// Runs in the browser. Floating button + side panel; select text on the page, then "Comment on selection".
+function dhvCommentsClient_() {
+  var token = window.DHV_TOKEN, list = [], quote = '';
+  var css = document.createElement('style');
+  css.textContent = '#dhv-c-btn{position:fixed;left:16px;bottom:16px;z-index:2147483646;background:#1a73e8;color:#fff;border:0;border-radius:20px;padding:8px 14px;font:14px Arial,sans-serif;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.3)}' +
+    '#dhv-c-pan{position:fixed;top:0;right:0;bottom:0;width:320px;max-width:90vw;z-index:2147483647;background:#fff;color:#202124;border-left:1px solid #ccc;box-shadow:-2px 0 8px rgba(0,0,0,.2);font:14px/1.4 Arial,sans-serif;display:none;flex-direction:column;direction:ltr;text-align:left}' +
+    '#dhv-c-pan *{box-sizing:border-box}#dhv-c-pan .h{padding:10px 12px;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;font-weight:bold}' +
+    '#dhv-c-list{flex:1;overflow:auto;padding:8px 12px}.dhv-c{border-bottom:1px solid #eee;padding:8px 0}.dhv-c .q{border-left:3px solid #fbbc04;padding-left:6px;color:#555;cursor:pointer;margin-bottom:4px}' +
+    '.dhv-c .m{color:#777;font-size:12px}.dhv-c.r{opacity:.5}#dhv-c-form{padding:10px 12px;border-top:1px solid #ddd}' +
+    '#dhv-c-form textarea{width:100%;height:70px}#dhv-c-form button{margin-top:6px;padding:6px 12px}#dhv-c-sel{color:#555;margin-bottom:6px;font-size:12px}';
+  document.head.appendChild(css);
+  var btn = document.createElement('button'); btn.id = 'dhv-c-btn'; btn.textContent = 'Comments';
+  var pan = document.createElement('div'); pan.id = 'dhv-c-pan';
+  pan.innerHTML = '<div class="h"><span>Comments</span><span id="dhv-c-x" style="cursor:pointer">\u2715</span></div><div id="dhv-c-list">Loading\u2026</div>' +
+    '<div id="dhv-c-form"><div id="dhv-c-sel"></div><textarea id="dhv-c-txt" placeholder="Add a comment"></textarea><br><button id="dhv-c-go">Comment</button> <span id="dhv-c-err" style="color:#b3261e"></span></div>';
+  document.body.appendChild(btn); document.body.appendChild(pan);
+  var $ = function (i) { return document.getElementById(i); };
+  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+  function render() {
+    var l = $('dhv-c-list');
+    if (!list.length) { l.textContent = 'No comments yet.'; return; }
+    l.innerHTML = list.map(function (c, i) {
+      return '<div class="dhv-c' + (c.resolved ? ' r' : '') + '">' + (c.quote ? '<div class="q" data-i="' + i + '">' + esc(c.quote) + '</div>' : '') +
+        '<div>' + esc(c.text) + '</div><div class="m">' + esc(c.author) + ' \u00b7 ' + esc((c.time || '').substring(0, 10)) + (c.resolved ? ' \u00b7 resolved' : '') + '</div>' +
+        c.replies.map(function (r) { return '<div style="margin:4px 0 0 12px"><div>' + esc(r.text) + '</div><div class="m">' + esc(r.author) + '</div></div>'; }).join('') + '</div>';
+    }).join('');
+  }
+  function load() {
+    google.script.run.withSuccessHandler(function (r) { list = r; render(); })
+      .withFailureHandler(function (e) { $('dhv-c-list').textContent = 'Could not load comments: ' + (e && e.message || e); }).dhvListComments(token);
+  }
+  function setSel(t) { quote = t; $('dhv-c-sel').textContent = t ? 'On: \u201c' + (t.length > 80 ? t.substring(0, 80) + '\u2026' : t) + '\u201d' : 'General comment (select text on the page to attach one)'; }
+  btn.onclick = function () { pan.style.display = 'flex'; setSel(String(window.getSelection()).trim()); load(); };
+  $('dhv-c-x').onclick = function () { pan.style.display = 'none'; };
+  document.addEventListener('mouseup', function () {
+    var t = String(window.getSelection()).trim();
+    if (t && pan.style.display === 'flex' && !pan.contains(window.getSelection().anchorNode)) setSel(t);
+  });
+  $('dhv-c-list').onclick = function (e) {
+    var q = e.target.closest && e.target.closest('.q');
+    if (q && window.find) { window.getSelection().removeAllRanges(); window.find(list[q.getAttribute('data-i')].quote, false, false, true); }
+  };
+  $('dhv-c-go').onclick = function () {
+    var t = $('dhv-c-txt').value.trim(); if (!t) return;
+    $('dhv-c-err').textContent = ''; $('dhv-c-go').disabled = true;
+    google.script.run.withSuccessHandler(function (r) { list = r; $('dhv-c-txt').value = ''; setSel(''); $('dhv-c-go').disabled = false; render(); })
+      .withFailureHandler(function (e) { $('dhv-c-go').disabled = false; $('dhv-c-err').textContent = (e && e.message) || 'Failed'; }).dhvAddComment(token, t, quote);
+  };
+  setSel('');
 }

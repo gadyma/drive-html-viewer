@@ -16,12 +16,18 @@ var MIME_BY_EXT = {
   bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif',
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf'
 };
+var MEDIA_MIME = {
+  mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', oga: 'audio/ogg'
+};
 var CACHE = {};
 var START = Date.now();
 var BUDGET_MS = 15000; // stop inlining assets after this long; show the page with what we have
 var STATS = { assets: 0, skipped: 0 };
 var RAW = false;
 var COMMENTS = false;
+var PARAMS = {};
+var ROOT_ID = '';
 
 function overBudget_() {
   return Date.now() - START > BUDGET_MS;
@@ -32,6 +38,8 @@ function doGet(e) {
   START = Date.now();
   CACHE = {};
   STATS = { assets: 0, skipped: 0 };
+  PARAMS = p;
+  ROOT_ID = '';
   RAW = p.raw === '1'; // ?raw=1 -> show the file without inlining anything (diagnostic)
   try {
     COMMENTS = p.comments !== '0'; // comments panel is on by default; ?comments=0 hides it
@@ -53,16 +61,20 @@ function renderById_(id) {
 }
 
 function renderByPath_(folderId, path) {
+  ROOT_ID = folderId; // relative paths may never climb above this folder
   var hit = resolve_(DriveApp.getFolderById(folderId), path);
   if (!hit) throw new Error('File not found: ' + path);
   return output_(hit.file, hit.folder);
 }
 
 function output_(file, folder) {
+  if (!isTrusted_(file) && !hasTrustToken_(file)) return untrustedPage_(file);
+  if (folder && !ROOT_ID) ROOT_ID = folder.getId(); // opened by id: confine to the file's own folder
   var html = file.getBlob().getDataAsString('UTF-8');
   var t0 = Date.now();
   if (folder && !RAW) html = process_(html, folder);
   if (COMMENTS) html = addCommentsUi_(html, file.getId());
+  html = addCsp_(html);
   Logger.log('viewer: %s bytes in, %s bytes out, %s inlined, %s lazy imgs, %s lazy refs, %s skipped, %sms%s',
     file.getSize(), html.length, STATS.assets, STATS.lazy || 0, STATS.dynamic || 0, STATS.skipped, Date.now() - t0, overBudget_() ? ' (BUDGET EXCEEDED)' : '');
   return HtmlService.createHtmlOutput(html)
@@ -80,7 +92,7 @@ function process_(html, folder) {
     if (!href || !isRel_(href)) return tag;
     if (/\brel\s*=\s*["']?[^"'>]*stylesheet/i.test(tag)) {
       var hit = resolve_(folder, href);
-      if (!hit) return tag;
+      if (!hit || !/\.css$/i.test(hit.file.getName())) return tag;
       return '<style>' + inlineCssUrls_(hit.file.getBlob().getDataAsString('UTF-8'), hit.folder) + '</style>';
     }
     if (/\brel\s*=\s*["']?[^"'>]*icon/i.test(tag)) {
@@ -96,7 +108,7 @@ function process_(html, folder) {
       var src = d !== undefined ? d : s;
       if (!isRel_(src)) return m;
       var hit = resolve_(folder, src);
-      if (!hit) return m;
+      if (!hit || !/\.m?js$/i.test(hit.file.getName())) return m;
       var code = hit.file.getBlob().getDataAsString('UTF-8').replace(/<\/script/gi, '<\\/script');
       return '<script' + before + after + '>' + code + '</script>';
     });
@@ -170,6 +182,71 @@ function process_(html, folder) {
   return html;
 }
 
+// ---------- security ----------
+
+// Content-Security-Policy injected at the top of every rendered file: page scripts cannot send data out
+// with fetch/XHR/WebSocket or by submitting forms. Script property DHV_CSP overrides the policy ("off" disables it).
+var DEFAULT_CSP = "connect-src 'none'; form-action 'none'";
+
+function addCsp_(html) {
+  var csp = PropertiesService.getScriptProperties().getProperty('DHV_CSP') || DEFAULT_CSP;
+  if (csp === 'off') return html;
+  var meta = '<meta http-equiv="Content-Security-Policy" content="' + esc_(csp) + '">';
+  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, function (m) { return m + meta; });
+  if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, function (m) { return m + '<head>' + meta + '</head>'; });
+  var dt = /^\s*<!doctype[^>]*>/i.exec(html);
+  return dt ? dt[0] + '<head>' + meta + '</head>' + html.substring(dt[0].length) : '<head>' + meta + '</head>' + html;
+}
+
+function viewerEmail_() {
+  try { return String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) { return ''; }
+}
+
+function domainOf_(email) {
+  var m = /@([^@]+)$/.exec(email || '');
+  return m ? m[1] : '';
+}
+
+// A file is trusted when the viewer owns it, it has no personal owner (shared drive), or its owner is in
+// the viewer's own Workspace domain. Anything else asks the viewer before its scripts run.
+function isTrusted_(file) {
+  var owner = '';
+  try { var o = file.getOwner(); owner = o ? String(o.getEmail() || '').toLowerCase() : ''; } catch (e) { owner = ''; }
+  if (!owner) return true;
+  var me = viewerEmail_();
+  if (!me) return false;
+  if (owner === me) return true;
+  var d = domainOf_(me);
+  return !!d && d !== 'gmail.com' && d !== 'googlemail.com' && d === domainOf_(owner);
+}
+
+// Signed with the server secret and bound to this file and this viewer, so a crafted link cannot skip the prompt.
+function trustToken_(file) {
+  var who = viewerEmail_();
+  if (!who) { try { who = Session.getTemporaryActiveUserKey(); } catch (e) { who = ''; } }
+  var sig = Utilities.computeHmacSha256Signature('trust|' + file.getId() + '|' + who, secret_());
+  return Utilities.base64EncodeWebSafe(sig).substring(0, 22);
+}
+
+function hasTrustToken_(file) {
+  return !!PARAMS.ok && PARAMS.ok === trustToken_(file);
+}
+
+function untrustedPage_(file) {
+  var owner = '';
+  try { var o = file.getOwner(); owner = o ? (o.getName() ? o.getName() + ' <' + o.getEmail() + '>' : o.getEmail()) : ''; } catch (e) {}
+  var qs = [];
+  for (var k in PARAMS) if (k !== 'ok') qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(PARAMS[k]));
+  qs.push('ok=' + encodeURIComponent(trustToken_(file)));
+  var run = ScriptApp.getService().getUrl() + '?' + qs.join('&');
+  return page_('Run this page?',
+    '<div style="border:1px solid #f0c36d;background:#fff8e1;padding:14px 16px;border-radius:8px">' +
+    '<p><b>' + esc_(file.getName()) + '</b> is owned by <b>' + esc_(owner || 'someone outside your organization') + '</b>.</p>' +
+    '<p>HTML pages can run scripts, show fake sign-in forms and act with your Google account. ' +
+    'Only continue if you trust the owner.</p>' +
+    '<p><a href="' + esc_(run) + '" target="_top"><button>Run the page</button></a> ' + backLink_().replace(/^<p>|<\/p>$/g, '') + '</p></div>');
+}
+
 // ---------- helpers ----------
 
 function isRel_(u) {
@@ -198,11 +275,12 @@ function walk_(folder, rel) {
     if (!(key in CACHE)) {
       var next = null;
       if (parts[i] === '..') {
-        var up = cur.getParents();
-        next = up.hasNext() ? up.next() : null;
+        // Only back to the folder we came down from; never above the root (no climbing out of the opened tree).
+        next = CACHE['par|' + cur.getId()] || null;
       } else {
         var sub = cur.getFoldersByName(parts[i]);
         next = sub.hasNext() ? sub.next() : null;
+        if (next && next.getId() !== ROOT_ID && !CACHE['par|' + next.getId()]) CACHE['par|' + next.getId()] = cur;
       }
       CACHE[key] = next;
     }
@@ -383,7 +461,8 @@ function dataUri_(folder, rel) {
       var blob = hit.file.getBlob();
       var type = blob.getContentType();
       var ext = hit.file.getName().split('.').pop().toLowerCase();
-      if (!type || type === 'application/octet-stream') type = MIME_BY_EXT[ext] || type;
+      if (!MIME_BY_EXT[ext] && !MEDIA_MIME[ext]) throw new Error('type not allowed'); // images, fonts, media only
+      if (!type || type === 'application/octet-stream') type = MIME_BY_EXT[ext] || MEDIA_MIME[ext] || type;
       if (MIME_BY_EXT[ext]) type = MIME_BY_EXT[ext]; // Drive sometimes mislabels
       out = 'data:' + type + ';base64,' + Utilities.base64Encode(blob.getBytes());
       STATS.assets++;

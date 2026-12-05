@@ -75,6 +75,17 @@ You can also open the viewer directly:
 | `…&raw=1` | Render without inlining anything (diagnostics) |
 | `<exec URL>` | Paste-a-link page |
 
+## Security model
+
+HTML files can contain scripts, and the viewer runs them as **you** (the web app executes as the accessing user). Protections built in:
+
+- **Folder confinement:** relative paths (`../x`) can never climb above the folder of the opened file, so a page cannot pull in files from elsewhere in your Drive.
+- **Typed inlining:** only `.js` files are inlined as scripts, `.css` as stylesheets, and images, fonts and media as assets.
+- **Content-Security-Policy:** rendered pages cannot send data out with `fetch`/XHR/WebSocket or form posts. To change or disable it, set the script property `DHV_CSP` (Project Settings → Script properties) to another policy, or to `off`. Pages that call external APIs need this.
+- **Untrusted-owner prompt:** files owned by someone outside your domain (or, on personal accounts, by anyone but you) ask for confirmation before they run.
+
+Still: only open HTML from people you trust, and keep the web app's access at your organization, never "Anyone".
+
 ## Comments
 
 Every rendered page has a **Comments** button at the bottom left. It opens a side panel with the file's Drive comments and replies, and lets you add one.

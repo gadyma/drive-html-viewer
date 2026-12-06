@@ -198,8 +198,14 @@ function addCsp_(html) {
   return dt ? dt[0] + '<head>' + meta + '</head>' + html.substring(dt[0].length) : '<head>' + meta + '</head>' + html;
 }
 
+// Session.getActiveUser() needs the userinfo.email scope, which this project does not request, so it comes back
+// empty. The owner of the viewer's own My Drive root is the viewer, and needs only the Drive scope.
 function viewerEmail_() {
-  try { return String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) { return ''; }
+  if (CACHE.me !== undefined) return CACHE.me;
+  var me = '';
+  try { me = String(Session.getActiveUser().getEmail() || ''); } catch (e) { me = ''; }
+  if (!me) { try { me = String(DriveApp.getRootFolder().getOwner().getEmail() || ''); } catch (e) { me = ''; } }
+  return (CACHE.me = me.toLowerCase());
 }
 
 function domainOf_(email) {

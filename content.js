@@ -26,14 +26,33 @@ function findFromViewerFrame() {
       (f) => /\/viewer\/main/.test(f.src) && f.getBoundingClientRect().width > 200
     );
     if (!frame) return null;
-    let id = null;
+    // The request log keeps entries from every file previewed in this frame, so "latest entry" can be a
+    // previous file. Collect all distinct ids (oldest to newest) and let the name / selection pick one.
+    const ids = [];
     for (const e of frame.contentWindow.performance.getEntriesByType("resource")) {
       const m = VIEWER_ID_RE.exec(e.name);
-      if (m) id = m[1] || m[2]; // keep the most recent
+      const id = m && (m[1] || m[2]);
+      if (id) { const i = ids.indexOf(id); if (i >= 0) ids.splice(i, 1); ids.push(id); }
     }
-    if (!id) return null;
+    if (!ids.length) return null;
     const heading = frame.contentDocument.querySelector('[role="heading"][aria-level], span[aria-level]');
-    return { id, name: ((heading && heading.textContent) || "").trim() };
+    const name = ((heading && heading.textContent) || "").trim();
+    const rows = [...document.querySelectorAll("[data-id]")];
+    const rowId = (r) => r.getAttribute("data-id");
+    let id = null;
+    // 1. a row whose name matches the preview header and whose id is one the preview requested
+    if (name) {
+      const hit = rows.find((r) => ids.includes(rowId(r)) && (r.textContent || "").includes(name));
+      if (hit) id = rowId(hit);
+    }
+    // 2. the selected row, if the preview requested it
+    if (!id) {
+      const sel = document.querySelector('[data-id][aria-selected="true"]');
+      if (sel && ids.includes(rowId(sel))) id = rowId(sel);
+    }
+    // 3. last resort: the most recent request
+    if (!id) id = ids[ids.length - 1];
+    return { id, name };
   } catch (_) {
     return null; // frame not ready or not accessible
   }

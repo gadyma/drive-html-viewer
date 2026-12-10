@@ -74,11 +74,12 @@ function output_(file, folder) {
   var t0 = Date.now();
   if (folder && !RAW) html = process_(html, folder);
   if (COMMENTS) html = addCommentsUi_(html, file.getId());
+  if (PARAMS.debug === '1') html = addDebug_(html);
   html = addCsp_(html);
   Logger.log('viewer: %s bytes in, %s bytes out, %s inlined, %s lazy imgs, %s lazy refs, %s skipped, %sms%s',
     file.getSize(), html.length, STATS.assets, STATS.lazy || 0, STATS.dynamic || 0, STATS.skipped, Date.now() - t0, overBudget_() ? ' (BUDGET EXCEEDED)' : '');
   return HtmlService.createHtmlOutput(html)
-    .setTitle(file.getName())
+    .setTitle((PARAMS.debug === '1' ? '[debug ' + Math.round(html.length / 1024) + 'KB] ' : '') + file.getName())
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -150,7 +151,21 @@ function process_(html, folder) {
     });
   STATS.dynamic = dynCount;
 
-  if (lazyCount || dynCount) {
+  // Videos are too big to inline: every relative video path becomes "dhv-vid:<token>"; the page gets a Play button that
+  // streams the file in chunks (dhvVideo) and plays it from a blob.
+  var vidCount = 0;
+  html = html.replace(/(["'(]|&quot;)((?:[^"'()\s&<>\\\/]+\/)*[^"'()\s&<>\\\/]+\.(?:mp4|webm|ogv|mov|m4v))(?=["')?#]|&quot;)/gi,
+    function (m, pre, path) {
+      if (!isRel_(path)) return m;
+      var w = walk_(folder, path);
+      var id = w && listMap_(w.dir)[w.name];
+      if (!id) return m;
+      vidCount++;
+      return pre + 'dhv-vid:' + signId_(id);
+    });
+  STATS.videos = vidCount;
+
+  if (lazyCount || dynCount || vidCount) {
     var loader = loaderScript_();
     if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, function (m) { return m + loader; });
     else html = loader + html;
@@ -180,6 +195,33 @@ function process_(html, folder) {
   });
 
   return html;
+}
+
+// ?debug=1: shows script errors, failed loads and basic page stats in a banner on the rendered page.
+function addDebug_(html) {
+  // what the server is sending, so the banner can show whether the frame changed it
+  var expect = [], re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi, mm;
+  while ((mm = re.exec(html))) {
+    if (/\bsrc\s*=/i.test(mm[1])) continue;
+    var ln = mm[2].split('\n');
+    expect.push({ len: mm[2].length, lines: ln.length, l244: (ln[243] || '').substring(40, 180) });
+  }
+  var expectJs = JSON.stringify(expect).replace(/</g, '\\u003c');
+  var js = 'var DHVX=' + expectJs + ';(function(){var b=document.createElement("pre");b.style.cssText="position:fixed;left:0;right:0;top:0;max-height:45vh;overflow:auto;z-index:2147483647;margin:0;padding:8px;background:#fff3cd;color:#000;font:12px monospace;white-space:pre-wrap;direction:ltr;text-align:left";' +
+    'function add(t){b.textContent+=t+"\\n";if(!b.parentNode&&document.documentElement)document.documentElement.appendChild(b)}' +
+    'add("DHV debug: page script started");' +
+    'window.addEventListener("error",function(e){add("ERROR: "+(e.message||(e.target&&(e.target.src||e.target.href))||"resource")+(e.lineno?" @"+e.lineno+":"+e.colno:""))},true);' +
+    'window.addEventListener("unhandledrejection",function(e){add("REJECTION: "+(e.reason&&(e.reason.stack||e.reason.message)||e.reason))});' +
+    'document.addEventListener("DOMContentLoaded",function(){add("DOMContentLoaded; body elements: "+document.body.getElementsByTagName("*").length);' +
+    'var k=0;Array.prototype.forEach.call(document.scripts,function(s,i){if(s.src||!s.text)return;var t=s.text,bad="";try{new Function(t)}catch(e){bad=e.message}' +
+    'var ls=t.split("\\n");add("script#"+i+" len="+t.length+" lines="+ls.length+(bad?" SYNTAX ERROR: "+bad:" parses ok"));' +
+    'var x=DHVX[k++-1];if(x)add("  server sent: len="+x.len+" lines="+x.lines+(x.len===t.length?" (same)":" (DIFFERENT)"));' +
+    'if(bad){add("  L244 cols 40-180 got:      "+(ls[243]||"").slice(40,180));if(x)add("  L244 cols 40-180 expected: "+x.l244);add("  L243: "+(ls[242]||"").slice(0,140));add("  L245: "+(ls[244]||"").slice(0,140))}})});' +
+    'setTimeout(function(){add("after 3s: body elements "+document.body.getElementsByTagName("*").length+", text length "+document.body.innerText.length+", viewport "+innerWidth+"x"+innerHeight)},3000);' +
+    '})();';
+  var tag = '<script>' + js + '</script>';
+  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, function (m) { return m + tag; });
+  return tag + html;
 }
 
 // ---------- security ----------
@@ -346,6 +388,28 @@ function dhvImage(token) {
   return 'data:' + type + ';base64,' + Utilities.base64Encode(blob.getBytes());
 }
 
+var MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+var VIDEO_CHUNK = 3 * 1024 * 1024;
+
+// Called from the browser via google.script.run: one chunk (base64) of a video the page was handed a token for.
+function dhvVideo(token, idx) {
+  var i = String(token).lastIndexOf('.');
+  var id = String(token).substring(0, i);
+  if (!id || signId_(id) !== token) throw new Error('bad token');
+  var file = DriveApp.getFileById(id);
+  var ext = file.getName().split('.').pop().toLowerCase();
+  if (!/^(mp4|webm|ogv|mov|m4v)$/.test(ext) || file.getSize() > MAX_VIDEO_BYTES) return null;
+  var bytes = file.getBlob().getBytes();
+  var n = Math.ceil(bytes.length / VIDEO_CHUNK);
+  idx = Number(idx);
+  if (!(idx >= 0 && idx < n)) return null;
+  return {
+    n: n,
+    mime: MEDIA_MIME[ext] || 'video/mp4',
+    data: Utilities.base64Encode(bytes.slice(idx * VIDEO_CHUNK, (idx + 1) * VIDEO_CHUNK))
+  };
+}
+
 // Runs in the browser (injected at the top of <head>, before the page's own scripts).
 // - tags with data-dhv-src / data-dhv-poster are loaded when scrolled near, then the rest in the background;
 // - any image whose src is set to "dhv-img:<token>" (by page JS, setAttribute, or innerHTML) is loaded on demand.
@@ -444,8 +508,123 @@ function dhvClient_() {
   if (document.readyState !== 'loading') init(); else document.addEventListener('DOMContentLoaded', init);
 }
 
+// Browser side of video support: any <video> whose src is "dhv-vid:<token>" (innerHTML, setAttribute or .src) gets a
+// Play overlay; clicking it (or opening the enlarged view) downloads the chunks and plays the blob.
+function dhvVideoClient_() {
+  var P = 'dhv-vid:', vc = {}, wait = {};
+  var sa = Element.prototype.setAttribute, ra = Element.prototype.removeAttribute;
+  var d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src'), oset = d.set;
+
+  function b2u(b64) {
+    var s = atob(b64), u = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    return u;
+  }
+  function load(tok, prog, cb) {
+    if (vc[tok]) { cb(vc[tok]); return; }
+    if (wait[tok]) { wait[tok].push({ p: prog, cb: cb }); return; }
+    wait[tok] = [{ p: prog, cb: cb }];
+    var parts = [], n = 0, got = 0, mime = 'video/mp4', failed = false;
+    function each(f) { (wait[tok] || []).slice().forEach(f); }
+    function fail() { if (failed) return; failed = true; var l = wait[tok] || []; delete wait[tok]; l.forEach(function (w) { w.cb(null); }); }
+    function fin() {
+      var u = URL.createObjectURL(new Blob(parts, { type: mime }));
+      vc[tok] = u;
+      var l = wait[tok] || []; delete wait[tok];
+      l.forEach(function (w) { w.cb(u); });
+    }
+    function get(i, then) {
+      google.script.run
+        .withSuccessHandler(function (r) {
+          if (failed) return;
+          if (!r) { fail(); return; }
+          try { parts[i] = b2u(r.data); } catch (e) { fail(); return; }
+          n = r.n; mime = r.mime || mime; got++;
+          each(function (w) { if (w.p) w.p(got, n); });
+          then();
+        })
+        .withFailureHandler(fail)
+        .dhvVideo(tok, i);
+    }
+    get(0, function () {
+      if (n === 1) { fin(); return; }
+      var next = 1, active = 0;
+      (function pump() {
+        while (!failed && active < 2 && next < n) {
+          active++;
+          get(next++, function () { active--; if (got === n) fin(); else pump(); });
+        }
+      })();
+    });
+  }
+
+  function ui(el, tok) {
+    if (!el.isConnected || el.__dhvOv) return;
+    var host = el.offsetParent || el.parentNode;
+    if (!host) return;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:absolute;z-index:1;display:flex;align-items:center;justify-content:center;background:rgba(13,10,46,.45);color:#fff;font:600 15px Arial,sans-serif;cursor:pointer;text-align:center;direction:ltr';
+    function place() {
+      ov.style.left = el.offsetLeft + 'px'; ov.style.top = el.offsetTop + 'px';
+      ov.style.width = el.offsetWidth + 'px'; ov.style.height = el.offsetHeight + 'px';
+    }
+    place();
+    if (window.ResizeObserver) new ResizeObserver(place).observe(el);
+    ov.textContent = '\u25B6 Play video';
+    host.appendChild(ov);
+    el.__dhvOv = ov;
+    function start(ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      if (ov.__busy) return;
+      ov.__busy = true; ov.style.cursor = 'default'; ov.textContent = 'Loading video\u2026 0%';
+      load(tok, function (g, n) { ov.textContent = 'Loading video\u2026 ' + Math.round(100 * g / Math.max(n, 1)) + '%'; }, function (u) {
+        if (!u) { ov.__busy = false; ov.style.cursor = 'pointer'; ov.textContent = 'Could not load the video. Click to retry'; return; }
+        if (el.__dhvOv === ov) el.__dhvOv = null;
+        if (ov.parentNode) ov.parentNode.removeChild(ov);
+        if (el.__dhvTok === tok) { oset.call(el, u); if (el.play) { var pr = el.play(); if (pr && pr.catch) pr.catch(function () {}); } }
+      });
+    }
+    ov.addEventListener('click', start);
+    if (el.autoplay) start();
+  }
+  function attach(el, tok) {
+    el.__dhvTok = tok;
+    if (vc[tok]) { oset.call(el, vc[tok]); return; }
+    ra.call(el, 'src');
+    setTimeout(function () { if (el.__dhvTok === tok) ui(el, tok); }, 0);
+  }
+
+  Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+    configurable: true, enumerable: d.enumerable, get: d.get,
+    set: function (v) {
+      if (typeof v === 'string' && v.indexOf(P) === 0) attach(this, v.slice(P.length).split('#')[0]);
+      else { this.__dhvTok = null; oset.call(this, v); }
+    }
+  });
+  Element.prototype.setAttribute = function (n, v) {
+    if (n === 'src' && this instanceof HTMLMediaElement && typeof v === 'string' && v.indexOf(P) === 0) {
+      attach(this, v.slice(P.length).split('#')[0]);
+      return;
+    }
+    return sa.apply(this, arguments);
+  };
+
+  function scan(n) {
+    if (n.nodeType !== 1) return;
+    var vs = n.tagName === 'VIDEO' ? [n] : [].slice.call(n.querySelectorAll ? n.querySelectorAll('video') : []);
+    vs.forEach(function (el) {
+      var s = el.getAttribute('src');
+      if (s && s.indexOf(P) === 0) attach(el, s.slice(P.length).split('#')[0]);
+    });
+  }
+  new MutationObserver(function (ms) {
+    ms.forEach(function (m) { [].forEach.call(m.addedNodes, scan); });
+  }).observe(document, { childList: true, subtree: true });
+}
+
 function loaderScript_() {
-  return '<script>(' + dhvClient_.toString() + ')();</script>';
+  return '<script>(' + dhvClient_.toString() + ')();(' + dhvVideoClient_.toString() + ')();</script>';
 }
 
 // Resolve a relative path against a folder -> {file, folder} or null.

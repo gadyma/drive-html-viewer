@@ -73,6 +73,7 @@ You can also open the viewer directly:
 | `<exec URL>?folder=<ID>&path=a/b.html` | Render by relative path (used for page links) |
 | `…&comments=0` | Hide the comments panel |
 | `…&raw=1` | Render without inlining anything (diagnostics) |
+| `…&debug=1` | Show script errors and page stats in a banner on the rendered file (diagnostics) |
 | `<exec URL>` | Paste-a-link page |
 
 ## Security model
@@ -138,6 +139,9 @@ The latest script is always on the `main` branch of this repository.
 
 - Embedded assets are limited to 3 MB each and lazy photos to 8 MB each. Embedding stops after about 15 seconds so a page always opens.
 - Only `<img>`, `<source>`, `<video poster>`, favicons, stylesheets, scripts and CSS `url()` are resolved.
+- **Videos** (`.mp4`, `.webm`, `.ogv`, `.mov`, `.m4v`, up to 200 MB) are not embedded. Any relative video path (also one built in page JavaScript) becomes a **Play video** overlay. Clicking it downloads the file in 3 MB chunks through `google.script.run` and plays it from a blob; a 20 MB video takes about 20-25 seconds the first time.
+- **Blank page, console shows `Invalid left-hand side in assignment`:** Apps Script's iframe minifies inline scripts and mistakes `/*` inside a JS template literal (for example `accept="video/*"`) for a comment. Write it as `video/\x2a` in the page. Add `&debug=1` to the URL for an on-page banner with script errors and page stats.
+- **Two projects, one link:** a managed `viewerUrl` points at one specific deployment. Deploy new versions to the project that owns that deployment ID (Deploy → Manage deployments), not to a copy.
 - Pages run in a sandboxed iframe, so `localStorage`, cookies and some browser APIs behave differently.
 - **Only view HTML you trust.** The page's own scripts run in your browser (inside Apps Script's sandboxed iframe).
 - **Page takes minutes or hangs:** make sure you published a **New version** (see above). In Apps Script → **Executions**, the Deployment column should show the newest version number.

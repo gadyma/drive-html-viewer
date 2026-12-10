@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Drive HTML Viewer",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Open HTML files stored in Google Drive as rendered web pages (via your org's Apps Script viewer).",
   "permissions": ["contextMenus", "storage"],
   "storage": { "managed_schema": "managed_schema.json" },
